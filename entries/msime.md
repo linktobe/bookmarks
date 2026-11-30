@@ -39,7 +39,7 @@ tags: 输入法, 工具, Rust
 
 版本按平台各走各的：macOS 0.61、Linux 0.18、Android 0.8.3、HarmonyOS 0.5、Windows 预览 0.6.1，功能与成熟度不在一条线上。手机版仍标测试版，iOS 17+ 只能走 TestFlight，HarmonyOS 还是早期版本。别按 macOS 的完成度预期 Android。
 
-Windows 有两条线。本仓库发的是 Rust 重写版预览，安装包尚未接入 SignPath 签名；日常使用应去 `msime-windows` 装正式版 0.14.1（C++ 与 TSF 那条线）。两者安装目录与配置彼此独立，可以同时装，但不要指望配置互通。
+Windows 有两条线。本仓库发的是 Rust 重写版预览，安装包尚未接入 SignPath 签名；日常使用应去 `msime-windows` 装正式版 0.14.1。两者安装目录彼此独立，可以同时装。
 
 体积不小：macOS 包 171 MB，Linux deb 约 72 MB；日文、粤拼、注音、藏文、五笔与本地语音运行库按需下载，固定词库首次准备约 320 MB。装之前留够空间。
 
