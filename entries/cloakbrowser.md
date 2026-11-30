@@ -3,7 +3,7 @@ title: CloakBrowser
 repo: CloakHQ/CloakBrowser
 license: MIT（封装层）+ 二进制单独授权
 language: Python
-gh_stars: 34256
+gh_stars: 34555
 pushed: 2026-11-29
 added: 2026-11-30
 met: 维护活跃, 文档充分, 版本规范, 有示例
