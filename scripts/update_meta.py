@@ -10,7 +10,8 @@ data/repo-meta.json，由 src/build.py 在渲染时覆盖快照值。
 本地状态，不进版本库。
 
 用法：
-    GITHUB_TOKEN=... python scripts/update_meta.py
+    GITHUB_TOKEN=... python scripts/update_meta.py [--force]
+同一个仓库 12 小时内至多查一次，窗口内沿用上次结果；--force 可忽略这个窗口。
 没有 GITHUB_TOKEN 时只打印提示并退出，构建会退回 frontmatter 的快照值。
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ OUT = ROOT / "data" / "repo-meta.json"
 
 TOKEN = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
 STALE_DAYS = 180          # 超过这个天数没有提交，维护活跃需要重新判定
+MAX_AGE_HOURS = 12        # 同一个仓库 12 小时内至多查一次
 WORKERS = 8
 TIMEOUT = 20
 
@@ -71,6 +73,18 @@ def load_previous() -> dict:
         return {}
 
 
+def hours_since(info: dict | None) -> float | None:
+    """上次检查距现在多少小时；没有记录或读不懂返回 None。"""
+    stamp = (info or {}).get("checked_at") or ""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        return None
+    return (datetime.now(timezone.utc) - when.astimezone(timezone.utc)).total_seconds() / 3600
+
+
 def main() -> int:
     if not TOKEN:
         print("未设置 GITHUB_TOKEN，跳过元数据刷新，沿用 frontmatter 快照。")
@@ -91,28 +105,43 @@ def main() -> int:
     result = dict(previous)
     failed = []
     archived = []
+    force = "--force" in sys.argv[1:]
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    pending = []
+    skipped = 0
+    for slug, repo in slugs.items():
+        old = previous.get(slug)
+        age = hours_since(old)
+        if (not force and old and old.get("repo") == repo
+                and age is not None and age < MAX_AGE_HOURS):
+            skipped += 1
+            continue
+        pending.append((slug, repo))
 
     def work(item):
         slug, repo = item
         try:
-            return slug, fetch(repo), None
+            return slug, repo, fetch(repo), None
         except urllib.error.HTTPError as exc:
-            return slug, None, f"HTTP {exc.code}"
+            return slug, repo, None, f"HTTP {exc.code}"
         except Exception as exc:                       # noqa: BLE001
-            return slug, None, type(exc).__name__
+            return slug, repo, None, type(exc).__name__
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        for slug, info, err in pool.map(work, list(slugs.items())):
+        for slug, repo, info, err in pool.map(work, pending):
             if info is None:
                 failed.append(f"{slug}({err})")
                 continue
+            info["repo"] = repo
+            info["checked_at"] = stamp
             result[slug] = info
             if info["archived"]:
                 archived.append(slug)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
-        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "updated_at": stamp,
         "repos": result,
     }, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
 
@@ -142,8 +171,8 @@ def main() -> int:
         and datetime.strptime(result[s]["pushed"], "%Y-%m-%d").replace(tzinfo=timezone.utc) >= limit
     )
 
-    print(f"刷新 {len(result) - len(failed)}/{len(slugs)} 个仓库"
-          f"（相对上次变化 {changed} 条；比上次多出的条目为新增）")
+    print(f"刷新 {len(pending) - len(failed)}/{len(slugs)} 个仓库"
+          f"（跳过 {skipped} 个未满 {MAX_AGE_HOURS} 小时的；相对上次变化 {changed} 条）")
     if failed:
         print("失败：" + " ".join(failed))
     if archived:

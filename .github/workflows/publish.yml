@@ -11,8 +11,8 @@ on:
       - "scripts/**"
   schedule:
     # 每天两个时点各触发一次（04:17 / 16:17 UTC）。GitHub 的 schedule 是尽力而为，
-    # 低活跃仓库常被推迟数小时；两次中哪一次先落地就由它复查，另一次会发现
-    # 24 小时内已经查过，由脚本自行跳过。这样连续推送之外，仍有兜底的一次。
+    # 低活跃仓库常被推迟数小时；两次中哪一次先落地就由它刷新。仓库元数据按条目
+    # 做 12 小时节流，链接检查 24 小时内至多一次，窗口内的那次会自行跳过。
     - cron: "17 4 * * *"
     - cron: "17 16 * * *"
   workflow_dispatch:
@@ -51,7 +51,7 @@ jobs:
           restore-keys: |
             repo-meta-
 
-      - name: 刷新星标数与最近提交日期
+      - name: 刷新星标数与最近提交日期（12 小时内至多一次）
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 每仓库 1000 次/时的配额
         run: python scripts/update_meta.py
