@@ -26,6 +26,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import _auth
@@ -48,6 +49,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 UA_PLAIN = "gh-collection/1.0"
 
 TIMEOUT = 25
+WORKERS = 8           # 仓库 API 与站点探测的并发数；结果仍按输入顺序输出
 
 
 def hours_since_last_check() -> float | None:
@@ -183,6 +185,22 @@ def check(repo: str) -> dict:
     return payload
 
 
+def _check_repo_safe(repo: str) -> dict:
+    """并发池里跑的仓库检查：任何意外异常都收敛为 unknown，不拖垮整批。"""
+    try:
+        return check(repo)
+    except Exception as exc:                       # noqa: BLE001
+        return {"status": "unknown", "code": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _check_site_safe(url: str) -> dict:
+    """并发池里跑的网站探测：同上，单个站点异常不影响其他条目。"""
+    try:
+        return check_site(url)
+    except Exception as exc:                       # noqa: BLE001
+        return {"status": "unknown", "code": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -205,8 +223,9 @@ def main() -> int:
         return 1
 
     items: dict[str, dict] = {}
-    for repo in repos:
-        result = check(repo)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        repo_results = list(pool.map(_check_repo_safe, repos))
+    for repo, result in zip(repos, repo_results):
         items[repo] = result
         extra = ""
         if result.get("new_repo"):
@@ -215,12 +234,12 @@ def main() -> int:
             extra = f"（最后提交 {result.get('pushed', '?')}）"
         print(f"  {result['status']:9s} {repo}{extra}")
 
+    site_urls = [url for p in sorted(SITES.glob("*.md"))
+                 if (url := field_of(p, "url"))]
     site_items: dict[str, dict] = {}
-    for path in sorted(SITES.glob("*.md")):
-        url = field_of(path, "url")
-        if not url:
-            continue
-        result = check_site(url)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        site_results = list(pool.map(_check_site_safe, site_urls))
+    for url, result in zip(site_urls, site_results):
         site_items[url] = result
         note = "（浏览器 UA 被拒，普通标识可达）" if result.get("ua") == "plain" else ""
         print(f"  {result['status']:9s} {url}{note}")
