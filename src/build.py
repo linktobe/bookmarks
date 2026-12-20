@@ -142,8 +142,8 @@ LIST_JS = """<script>
 </script>"""
 
 
-def esc(text: str) -> str:
-    return html.escape(text or "", quote=True)
+def esc(text) -> str:
+    return html.escape("" if text is None else str(text), quote=True)
 
 
 def stars_html(n: int) -> str:
@@ -193,19 +193,32 @@ def price_class(price: str) -> str:
     return "is-unknown"
 
 
-def load_link_status() -> dict:
+def _load_json_section(filename: str, section: str) -> dict:
+    """读 data/ 下的缓存 JSON 并只取某个 dict 段；结构不对（损坏/被截断）返回 {}。
+
+    这两个文件是 Actions cache 还原的本地状态，形状一旦不对不能让整站构建崩。
+    """
     try:
-        return json.loads((ROOT / "data" / "link-status.json").read_text(encoding="utf-8")).get("items", {})
-    except (FileNotFoundError, json.JSONDecodeError):
+        payload = json.loads((ROOT / "data" / filename).read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
         return {}
+    if not isinstance(payload, dict):
+        return {}
+    value = payload.get(section, {})
+    return value if isinstance(value, dict) else {}
+
+
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def load_link_status() -> dict:
+    return _load_json_section("link-status.json", "items")
 
 
 def load_repo_meta() -> dict:
     """scripts/update_meta.py 抓回来的最新星标数与最近提交日期。"""
-    try:
-        return json.loads((ROOT / "data" / "repo-meta.json").read_text(encoding="utf-8")).get("repos", {})
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+    return _load_json_section("repo-meta.json", "repos")
 
 
 def load_entries() -> list[dict]:
@@ -228,16 +241,18 @@ def load_entries() -> list[dict]:
             gh_stars = 0
         whys = {k: v for k, v in meta.items() if k.startswith("why_")}
         pushed = meta.get("pushed", "")
-        live = fresh.get(path.stem) or {}
-        if live.get("pushed"):
+        live = _as_dict(fresh.get(path.stem))
+        live_pushed = live.get("pushed") if isinstance(live.get("pushed"), str) else ""
+        if live_pushed:
             # 评分依据里的日期跟随最新提交日期，但只改「维护活跃」成立的那类条目：
             # 判为不通过时，那句话里的日期与结论是绑在一起的，改了会自相矛盾。
-            if (pushed and pushed != live["pushed"] and "alive" in keys
+            if (pushed and pushed != live_pushed and "alive" in keys
                     and "why_alive" in whys):
-                whys["why_alive"] = whys["why_alive"].replace(pushed, live["pushed"])
-            pushed = live["pushed"]
-        if isinstance(live.get("stars"), int):
-            gh_stars = live["stars"]
+                whys["why_alive"] = whys["why_alive"].replace(pushed, live_pushed)
+            pushed = live_pushed
+        live_stars = live.get("stars")
+        if isinstance(live_stars, int) and not isinstance(live_stars, bool):
+            gh_stars = live_stars
         items.append({
             "slug": path.stem,
             "title": meta.get("title") or path.stem,
@@ -251,7 +266,7 @@ def load_entries() -> list[dict]:
             "tags": [t.strip() for t in (meta.get("tags") or "").split(",") if t.strip()],
             "met": keys,
             "whys": whys,
-            "link": links.get((meta.get("repo") or "").strip(), {}),
+            "link": _as_dict(links.get((meta.get("repo") or "").strip())),
             "score": len(keys),
             "body": body,
         })
@@ -259,8 +274,13 @@ def load_entries() -> list[dict]:
     return items
 
 
+def _safe_http_url(url: str) -> str:
+    """只把 http/https 链接用作 href；其余返回 #，防 javascript: 之类的 scheme 注入。"""
+    return url if re.match(r"^https?://", url or "", re.I) else "#"
+
+
 def load_sites() -> list[dict]:
-    links = load_link_status().get("sites", {})
+    links = _as_dict(load_link_status().get("sites"))
     items: list[dict] = []
     for path in sorted(SITES.glob("*.md")):
         meta, body = md.split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
@@ -270,6 +290,7 @@ def load_sites() -> list[dict]:
             "slug": path.stem,
             "title": meta.get("title") or path.stem,
             "url": url,
+            "href_url": _safe_http_url(url),
             "domain": domain,
             "lang": meta.get("lang", ""),
             "price": meta.get("price", ""),
@@ -279,7 +300,7 @@ def load_sites() -> list[dict]:
             "card": meta.get("card", ""),
             "repo": (meta.get("repo") or "").strip(),
             "tags": [t.strip() for t in (meta.get("tags") or "").split(",") if t.strip()],
-            "link": links.get(url, {}),
+            "link": _as_dict(links.get(url)),
             "body": body,
         })
     items.sort(key=lambda s: (s["added"], s["title"].lower()), reverse=True)
@@ -289,11 +310,12 @@ def load_sites() -> list[dict]:
 def gh_link_html(entry: dict) -> str:
     """卡片右上角的仓库入口：正常显示 GitHub，失效/迁移时如实标出来。"""
     repo = esc(entry["repo"])
-    status = (entry.get("link") or {}).get("status", "")
+    link = _as_dict(entry.get("link"))
+    status = link.get("status", "")
     if status == "missing":
         return '<span class="gh dead mono" title="仓库已无法访问">链接失效</span>'
     if status == "moved":
-        new = esc((entry.get("link") or {}).get("new_repo") or entry["repo"])
+        new = esc(link.get("new_repo") or entry["repo"])
         return (f'<a class="gh moved mono" href="https://github.com/{new}" target="_blank" '
                 f'rel="noopener noreferrer" title="仓库已改名或转移">已迁移 ↗</a>')
     if status == "archived":
@@ -305,11 +327,11 @@ def gh_link_html(entry: dict) -> str:
 
 def link_warning(entry: dict) -> str:
     """详情页顶部的链接状态提示。"""
-    link = entry.get("link") or {}
+    link = _as_dict(entry.get("link"))
     status = link.get("status", "")
     if status == "missing":
         return ('<div class="banner bad"><b>仓库链接已失效。</b>'
-                f'访问 github.com/{esc(entry["repo"])} 返回 {link.get("code", 404)}，'
+                f'访问 github.com/{esc(entry["repo"])} 返回 {esc(link.get("code", 404))}，'
                 '该仓库可能已被删除或转为私有；本条星级仅代表收录当时的判断。</div>')
     if status == "moved":
         new = esc(link.get("new_repo") or "")
@@ -348,7 +370,7 @@ def build_index(entries: list[dict], now: str, css_ver: str) -> str:
           <span class="stars" title="{e['score']} / {len(CRITERIA)}">{stars_html(e['score'])}</span>
           {gh}
         </div>
-        <h2><a class="stretch" href="p/{e['slug']}.html">{esc(e['title'])}</a></h2>
+        <h2><a class="stretch" href="p/{quote(e['slug'], safe='')}.html">{esc(e['title'])}</a></h2>
         <p class="repo mono">{esc(e['repo'])}</p>
         <p class="cn">{esc(e['one_liner'])}</p>
         <div class="bottom">
@@ -432,10 +454,10 @@ def build_detail(entry: dict, now: str, css_ver: str) -> str:
         f'<td class="desc">{esc(entry["whys"].get(f"why_{key}") or desc)}</td></tr>'
         for i, (key, label, desc) in enumerate(CRITERIA))
     tags_html = "".join(
-        f'<a class="tag" href="../index.html?tag={quote(esc(t))}">{esc(t)}</a>'
+        f'<a class="tag" href="../index.html?tag={quote(t, safe="")}">{esc(t)}</a>'
         for t in entry["tags"])
     repo_href = f"https://github.com/{esc(entry['repo'])}"
-    link = entry.get("link") or {}
+    link = _as_dict(entry.get("link"))
     if link.get("status") == "moved" and link.get("new_repo"):
         repo_href = f"https://github.com/{esc(link['new_repo'])}"
     meta = [f'<a href="{repo_href}" target="_blank" '
@@ -489,11 +511,11 @@ def build_detail(entry: dict, now: str, css_ver: str) -> str:
 
 def site_warning(site: dict) -> str:
     """网站打不开时的提示。"""
-    link = site.get("link") or {}
+    link = _as_dict(site.get("link"))
     if link.get("status") == "missing":
         code = link.get("code", 404)
         return ('<div class="banner bad"><b>网站已无法访问。</b>'
-                f'访问 {esc(site["url"])} 返回 {code}，可能已下线或限制访问；'
+                f'访问 {esc(site["url"])} 返回 {esc(code)}，可能已下线或限制访问；'
                 '本条仅代表收录当时的判断。</div>')
     return ""
 
@@ -523,10 +545,10 @@ def build_web_index(sites: list[dict], now: str, css_ver: str) -> str:
          data-tags="{esc(' '.join(s['tags']))}" data-search="{esc(searchable)}">
         <div class="top">
           <span class="site-mark mono">网站</span>
-          <span class="links">{src_link}<a class="gh site mono" href="{esc(s['url'])}" target="_blank"
+          <span class="links">{src_link}<a class="gh site mono" href="{esc(s.get('href_url') or '#')}" target="_blank"
              rel="noopener noreferrer">访问 ↗</a></span>
         </div>
-        <h2><a class="stretch" href="w/{s['slug']}.html">{esc(s['title'])}</a></h2>
+        <h2><a class="stretch" href="w/{quote(s['slug'], safe='')}.html">{esc(s['title'])}</a></h2>
         <p class="repo mono">{esc(s['domain'])}</p>
         <p class="cn">{esc(s['one_liner'])}</p>
         <div class="bottom">
@@ -593,7 +615,7 @@ def build_web_index(sites: list[dict], now: str, css_ver: str) -> str:
 
 
 def build_site_detail(site: dict, now: str, css_ver: str) -> str:
-    rows = [("网址", f'<a href="{esc(site["url"])}" target="_blank" '
+    rows = [("网址", f'<a href="{esc(site.get("href_url") or "#")}" target="_blank" '
                      f'rel="noopener noreferrer">{esc(site["domain"])}</a>')]
     if site.get("repo"):
         rows.append(("开源", f'<a href="https://github.com/{esc(site["repo"])}" target="_blank" '

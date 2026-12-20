@@ -34,4 +34,4 @@ def describe() -> str:
     value = token()
     if not value:
         return "未配置令牌（匿名，60 次/小时）"
-    return f"已配置令牌（{value[:4]}…，5000 次/小时）"
+    return "已配置令牌（5000 次/小时）"

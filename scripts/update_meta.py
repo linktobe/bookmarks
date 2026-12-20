@@ -25,6 +25,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTRIES = ROOT / "entries"
@@ -35,6 +36,41 @@ STALE_DAYS = 180          # 超过这个天数没有提交，维护活跃需要�
 MAX_AGE_HOURS = 12        # 同一个仓库 12 小时内至多查一次
 WORKERS = 8
 TIMEOUT = 20
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def parse_pushed(value) -> datetime | None:
+    """解析 YYYY-MM-DD；格式不对（缓存损坏/上游变更）返回 None 跳过，不崩整站。"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.strptime(value.strip()[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def summarize_stale(result: dict, alive_met: dict, limit: datetime) -> tuple[list[str], list[str], list[str]]:
+    """按条目逐个算 stale/lapsed/revived；返回拼好的提示行。
+
+    2026-12-19 的崩溃根源在这里：stale 元素是 "日期 slug" 字符串，
+    旧代码的 lapsed 生成器却拿这个字符串去查 result[s]，KeyError。
+    这里统一以 slug 为键直接从 result 取值，坏数据（非 dict、日期读不懂）跳过。
+    """
+    stale, lapsed, revived = [], [], []
+    for slug, info in result.items():
+        if not isinstance(info, dict):
+            continue
+        pushed = parse_pushed(info.get("pushed"))
+        if pushed is None:
+            continue
+        line = f"{info['pushed']} {slug}"
+        if pushed < limit:
+            stale.append(line)
+            if alive_met.get(slug, False):
+                lapsed.append(line)
+        elif not alive_met.get(slug, True):
+            revived.append(line)
+    return sorted(stale), sorted(lapsed), sorted(revived)
 
 
 def read_repo(path: Path) -> tuple[str, bool]:
@@ -47,8 +83,12 @@ def read_repo(path: Path) -> tuple[str, bool]:
 
 
 def fetch(repo: str) -> dict:
+    parts = (repo or "").split("/")
+    if (not REPO_RE.match(repo or "") or len(parts) != 2
+            or any(not p or p.startswith(".") for p in parts)):
+        raise ValueError(f"invalid repo: {repo!r}")
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}",
+        f"https://api.github.com/repos/{quote(repo, safe='/')}",
         headers={
             "Authorization": f"Bearer {TOKEN}",
             "Accept": "application/vnd.github+json",
@@ -58,24 +98,42 @@ def fetch(repo: str) -> dict:
     )
     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
         data = json.loads(resp.read())
+    if not isinstance(data, dict):
+        raise ValueError("unexpected API response")
+    try:
+        stars = int(data.get("stargazers_count") or 0)
+    except (TypeError, ValueError):
+        stars = 0
+    license_obj = data.get("license")
+    license_id = license_obj.get("spdx_id") or "" if isinstance(license_obj, dict) else ""
     return {
-        "stars": int(data.get("stargazers_count") or 0),
-        "pushed": (data.get("pushed_at") or "")[:10],
+        "stars": stars,
+        "pushed": str(data.get("pushed_at") or "")[:10],
         "archived": bool(data.get("archived")),
-        "license": ((data.get("license") or {}).get("spdx_id") or ""),
+        "license": license_id,
     }
 
 
 def load_previous() -> dict:
     try:
-        return json.loads(OUT.read_text(encoding="utf-8")).get("repos", {})
-    except (FileNotFoundError, json.JSONDecodeError):
+        payload = json.loads(OUT.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
         return {}
+    if not isinstance(payload, dict):
+        return {}
+    repos = payload.get("repos", {})
+    if not isinstance(repos, dict):
+        return {}
+    return {slug: info for slug, info in repos.items() if isinstance(info, dict)}
 
 
 def hours_since(info: dict | None) -> float | None:
     """上次检查距现在多少小时；没有记录或读不懂返回 None。"""
-    stamp = (info or {}).get("checked_at") or ""
+    if not isinstance(info, dict):
+        return None
+    stamp = info.get("checked_at") or ""
+    if not isinstance(stamp, str):
+        return None
     try:
         when = datetime.fromisoformat(stamp)
     except (TypeError, ValueError):
@@ -140,10 +198,12 @@ def main() -> int:
                 archived.append(slug)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps({
+    tmp = OUT.with_name(OUT.name + ".tmp")
+    tmp.write_text(json.dumps({
         "updated_at": stamp,
         "repos": result,
     }, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.replace(OUT)
 
     changed = 0
     for slug, info in result.items():
@@ -153,23 +213,7 @@ def main() -> int:
                 changed += 1
 
     limit = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
-    stale = sorted(
-        f"{result[s]['pushed']} {s}"
-        for s in result
-        if result[s].get("pushed") and datetime.strptime(result[s]["pushed"], "%Y-%m-%d").replace(tzinfo=timezone.utc) < limit
-    )
-    lapsed = sorted(          # 判了活跃、但确实很久没提交
-        f"{result[s]['pushed']} {s}"
-        for s in stale
-        if alive_met.get(s.split()[-1], False)
-    )
-    revived = sorted(         # 判了不活跃、但最近又动了
-        f"{result[s]['pushed']} {s}"
-        for s in result
-        if not alive_met.get(s, True)
-        and result[s].get("pushed")
-        and datetime.strptime(result[s]["pushed"], "%Y-%m-%d").replace(tzinfo=timezone.utc) >= limit
-    )
+    stale, lapsed, revived = summarize_stale(result, alive_met, limit)
 
     print(f"刷新 {len(pending) - len(failed)}/{len(slugs)} 个仓库"
           f"（跳过 {skipped} 个未满 {MAX_AGE_HOURS} 小时的；相对上次变化 {changed} 条）")

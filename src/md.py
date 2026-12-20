@@ -60,6 +60,22 @@ def split_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return meta, body
 
 
+def _safe_href(url: str) -> str | None:
+    """只允许 http/https/mailto 与相对链接；其余 scheme（如 javascript:）返回 None。
+
+    入参是已转义文本里的 URL，先反转义再判定，避免 &amp; 之类干扰 scheme 识别。
+    """
+    u = html.unescape(url).strip()
+    if not u:
+        return None
+    if u.startswith(("#", "/", "./", "../")):
+        return u
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", u)
+    if not m:
+        return u                                      # 无 scheme 的相对路径
+    return u if m.group(1).lower() in ("http", "https", "mailto") else None
+
+
 def inline(text: str) -> str:
     """行内标记。先转义 HTML，再按 code → link → bold → italic 的顺序处理。"""
     out = html.escape(text, quote=False)
@@ -70,18 +86,30 @@ def inline(text: str) -> str:
         slots.append(fragment)
         return f"\x00{len(slots) - 1}\x00"
 
+    def link_repl(m: re.Match) -> str:
+        href = _safe_href(m.group(2))
+        if href is None:
+            return m.group(1)                         # 危险 scheme：只留文字，不生成链接
+        return keep(f'<a href="{html.escape(href, quote=True)}" target="_blank" '
+                    f'rel="noopener noreferrer">{m.group(1)}</a>')
+
     out = _CODE_SPAN.sub(lambda m: keep(f"<code>{m.group(1)}</code>"), out)
-    out = _LINK.sub(
-        lambda m: keep(f'<a href="{html.escape(m.group(2), quote=True)}" target="_blank" '
-                       f'rel="noopener noreferrer">{m.group(1)}</a>'), out)
+    out = _LINK.sub(link_repl, out)
     out = _BOLD.sub(r"<strong>\1</strong>", out)
     out = _ITALIC.sub(r"<em>\1</em>", out)
     out = _AUTOLINK.sub(
-        lambda m: keep(f'<a href="{html.escape(m.group(1), quote=True)}" '
+        lambda m: keep(f'<a href="{html.escape(html.unescape(m.group(1)), quote=True)}" '
                        f'target="_blank" rel="noopener noreferrer">{m.group(1)}</a>'), out)
 
-    for idx, fragment in enumerate(slots):          # 还原占位符（可能嵌套一轮）
-        out = out.replace(f"\x00{idx}\x00", fragment)
+    for _ in range(len(slots) + 1):                   # 还原占位符（可能嵌套多轮）
+        restored = False
+        for idx, fragment in enumerate(slots):
+            token = f"\x00{idx}\x00"
+            if token in out:
+                out = out.replace(token, fragment)
+                restored = True
+        if not restored:
+            break
     return out
 
 

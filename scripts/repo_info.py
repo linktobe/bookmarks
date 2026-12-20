@@ -47,6 +47,8 @@ def latest_tag(full_name: str) -> tuple[str, str]:
     tags = get(f"/repos/{full_name}/tags?per_page=20")
     if isinstance(tags, list):
         for item in tags:
+            if not isinstance(item, dict):
+                continue
             name = item.get("name", "")
             if SEMVER.match(name):
                 return name, "tag"
@@ -60,15 +62,18 @@ def summarize(full_name: str) -> None:
     if not isinstance(repo, dict):
         print(f"! 拉不到 {full_name}", file=sys.stderr)
         return
-    lic = (repo.get("license") or {}).get("spdx_id") or "无"
-    tag, source = latest_tag(repo["full_name"])
+    lic_obj = repo.get("license")
+    lic = lic_obj.get("spdx_id") if isinstance(lic_obj, dict) else None
+    lic = lic or "无"
+    api_name = repo.get("full_name") or full_name
+    tag, source = latest_tag(api_name)
     semver_ok = bool(tag) and bool(SEMVER.match(tag))
 
-    print(f"repo: {repo['full_name']}")
+    print(f"repo: {api_name}")
     print(f"license: {lic}")
     print(f"language: {repo.get('language') or '—'}")
     print(f"gh_stars: {repo.get('stargazers_count', 0)}")
-    print(f"pushed: {str(repo.get('pushed_at'))[:10]}")
+    print(f"pushed: {str(repo.get('pushed_at') or '')[:10] or '—'}")
     print(f"latest_tag: {tag or '—'}（{source or '无'}）")
     print(f"发版正规: {'✓' if semver_ok else '✗'}")
     print(f"desc: {(repo.get('description') or '').strip()}")

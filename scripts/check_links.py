@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import sys
 import urllib.error
@@ -53,9 +54,13 @@ def hours_since_last_check() -> float | None:
     """上次检查距今多少小时；没查过或读不懂返回 None。"""
     try:
         payload = json.loads(OUT.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
         return None
     stamp = payload.get("checked_at_iso") or ""
+    if not isinstance(stamp, str):
+        return None
     try:
         when = datetime.fromisoformat(stamp)
     except ValueError:
@@ -134,12 +139,21 @@ def check_site(url: str) -> dict:
     return {"status": "unknown", "code": 0, "error": f"{why} · 普通标识同样失败：{why2}"}
 
 
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
 def check(repo: str) -> dict:
+    parts = (repo or "").split("/")
+    if (not REPO_RE.match(repo or "") or len(parts) != 2
+            or any(not p or p.startswith(".") for p in parts)):
+        return {"status": "unknown", "code": 0, "error": f"invalid repo: {repo!r}"}
     url = f"https://api.github.com/repos/{repo}"
     try:
         req = urllib.request.Request(url, headers=HEADERS)
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(data, dict):
+            return {"status": "unknown", "code": 0, "error": "unexpected API response"}
     except urllib.error.HTTPError as exc:
         if exc.code in (404, 410):
             return {"status": "missing", "code": exc.code}
@@ -219,7 +233,9 @@ def main() -> int:
         "items": items,
         "sites": site_items,
     }
-    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = OUT.with_name(OUT.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(OUT)
 
     broken = [r for r, v in items.items() if v["status"] in ("missing", "moved")]
     archived = [r for r, v in items.items() if v["status"] == "archived"]

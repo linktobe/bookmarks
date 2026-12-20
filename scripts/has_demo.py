@@ -40,8 +40,10 @@ def main(repos: list[str]) -> int:
             info = get_json(f"https://api.github.com/repos/{repo}")
             branch = info.get("default_branch", "main")
             tree = get_json(f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1")
-            for item in tree.get("tree", []):
-                p = item["path"]
+            for item in tree.get("tree", []) if isinstance(tree, dict) else []:
+                p = item.get("path", "") if isinstance(item, dict) else ""
+                if not p:
+                    continue
                 if DIR_PAT.search(p):
                     top = p.split("/")[0] if "/" not in p else "/".join(p.split("/")[:2])
                     if top not in dirs:
