@@ -43,6 +43,16 @@ WEB_TITLE = "个人私藏"
 WEB_SUBTITLE = ("这里收的是不在开源之列、但值得留存的网站与服务。不评星级，"
                 "只记语言、费用与适用范围，正文只回答三个问题——是什么、解决什么问题、注意事项。")
 
+# 部署根地址：canonical、sitemap、robots 里的绝对 URL 都以它为准（GitHub Pages 项目站）。
+SITE_URL = "https://linktobe.github.io/bookmarks"
+
+# 2026-12-21 由私藏（sites/）迁移到开源项目（entries/）的 slug。
+# 旧的 w/{slug}.html 会生成跳转存根页指向新地址，避免旧链接变死链。
+MOVED_TO_ENTRIES = [
+    "raillive", "nohello", "qwerty-learner", "musk-interviews",
+    "cn-math-taxonomy", "threejs", "wenyang", "killedbygoogle", "ggame",
+]
+
 # 五条标准，顺序即展示顺序
 CRITERIA = [
     ("runs", "开箱即用", "下载或克隆后 15 分钟内可观察到效果"),
@@ -182,6 +192,21 @@ def mode_switch(current: str, prefix: str = "") -> str:
 
 def favicon_link(prefix: str = "") -> str:
     return f'<link rel="icon" href="{prefix}assets/favicon.svg" type="image/svg+xml">'
+
+
+def _meta_desc(text: str) -> str:
+    """整理成适合 meta description 的一行文本（压空白、截断到 160 字内）。"""
+    cleaned = " ".join((text or "").split())
+    return cleaned if len(cleaned) <= 160 else cleaned[:157].rstrip() + "…"
+
+
+def seo_head(path: str, description: str) -> str:
+    """每页的 canonical（指向自身规范 URL）与 meta description。
+
+    canonical 顺带收敛重复 URL：/ 与 /index.html、带 ?tag= 的筛选地址都指回规范页。
+    """
+    return (f'<link rel="canonical" href="{esc(SITE_URL + path)}">\n'
+            f'<meta name="description" content="{esc(_meta_desc(description))}">')
 
 
 def price_class(price: str) -> str:
@@ -385,6 +410,7 @@ def build_index(entries: list[dict], now: str, css_ver: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(SITE_TITLE)}</title>
+{seo_head("/", SITE_SUBTITLE)}
 <link rel="stylesheet" href="assets/style.css?v={css_ver}">
 {favicon_link()}
 <noscript><style>.chips{{max-height:none}}</style></noscript>
@@ -476,6 +502,7 @@ def build_detail(entry: dict, now: str, css_ver: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(entry['title'])} · {esc(SITE_TITLE)}</title>
+{seo_head(f"/p/{quote(entry['slug'], safe='')}.html", entry["one_liner"] or SITE_SUBTITLE)}
 <link rel="stylesheet" href="../assets/style.css?v={css_ver}">
 {favicon_link('../')}
 </head>
@@ -563,6 +590,7 @@ def build_web_index(sites: list[dict], now: str, css_ver: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(WEB_TITLE)}</title>
+{seo_head("/web.html", WEB_SUBTITLE)}
 <link rel="stylesheet" href="assets/style.css?v={css_ver}">
 {favicon_link()}
 <noscript><style>.chips{{max-height:none}}</style></noscript>
@@ -637,6 +665,7 @@ def build_site_detail(site: dict, now: str, css_ver: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(site['title'])} · {esc(WEB_TITLE)}</title>
+{seo_head(f"/w/{quote(site['slug'], safe='')}.html", site["one_liner"] or WEB_SUBTITLE)}
 <link rel="stylesheet" href="../assets/style.css?v={css_ver}">
 {favicon_link('../')}
 </head>
@@ -657,6 +686,75 @@ def build_site_detail(site: dict, now: str, css_ver: str) -> str:
 <footer class="wrap">
   <p class="mono">收录于 {esc(site['added'])} · 生成于 {esc(now)}</p>
 </footer>
+</body>
+</html>
+"""
+
+
+def build_sitemap(entries: list[dict], sites: list[dict]) -> str:
+    """站点地图：只收录规范页面（首页、私藏索引与全部详情页），不含跳转存根。"""
+    urls = [f"{SITE_URL}/", f"{SITE_URL}/web.html"]
+    urls += [f"{SITE_URL}/p/{quote(e['slug'], safe='')}.html"
+             for e in sorted(entries, key=lambda e: e["slug"])]
+    urls += [f"{SITE_URL}/w/{quote(s['slug'], safe='')}.html"
+             for s in sorted(sites, key=lambda s: s["slug"])]
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    lines += [f"  <url><loc>{esc(u)}</loc></url>" for u in urls]
+    lines.append("</urlset>")
+    return "\n".join(lines) + "\n"
+
+
+def build_robots() -> str:
+    """发布在 /bookmarks/robots.txt 的爬虫声明，并指向 sitemap。"""
+    return ("User-agent: *\n"
+            "Allow: /bookmarks/\n"
+            f"Sitemap: {SITE_URL}/sitemap.xml\n")
+
+
+def build_redirect_stub(target: str, title: str) -> str:
+    """旧地址的跳转存根：canonical 指向新地址 + 即时刷新，存根本身不进索引。"""
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>已迁移 · {esc(title)}</title>
+<link rel="canonical" href="{esc(target)}">
+<meta name="robots" content="noindex, follow">
+<meta http-equiv="refresh" content="0; url={esc(target)}">
+</head>
+<body>
+<p>这一页已经迁到开源项目中，正在跳转到<a href="{esc(target)}">{esc(title)}</a>…</p>
+<script>location.replace({json.dumps(target)});</script>
+</body>
+</html>
+"""
+
+
+def build_404() -> str:
+    """自定义 404 页（GitHub Pages 在任意不存在的路径上都会返回它）。
+
+    404 可能出现在任意深度的路径上，所以站内链接一律用绝对地址，不依赖相对路径。
+    """
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>页面未找到 · {esc(SITE_TITLE)}</title>
+<style>
+body{{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#faf9f6;color:#26221d}}
+main{{max-width:640px;margin:18vh auto;padding:0 20px;text-align:center;line-height:1.8}}
+a{{color:#7a1f1f}}
+</style>
+</head>
+<body>
+<main>
+<h1>页面未找到（404）</h1>
+<p>这个地址不存在，或者它已经搬家了。</p>
+<p><a href="{SITE_URL}/">返回{esc(SITE_TITLE)}首页</a> · <a href="{SITE_URL}/web.html">去{esc(WEB_TITLE)}看看</a></p>
+</main>
 </body>
 </html>
 """
@@ -699,6 +797,21 @@ def main() -> int:
     (PUBLIC / "web.html").write_text(build_web_index(sites, now, css_ver), encoding="utf-8")
     for site in sites:
         (PUBLIC / "w" / f"{site['slug']}.html").write_text(build_site_detail(site, now, css_ver), encoding="utf-8")
+
+    (PUBLIC / "sitemap.xml").write_text(build_sitemap(entries, sites), encoding="utf-8")
+    (PUBLIC / "robots.txt").write_text(build_robots(), encoding="utf-8")
+    (PUBLIC / "404.html").write_text(build_404(), encoding="utf-8")
+
+    # 从私藏迁走的条目：旧 w/{slug}.html 生成跳转存根指向新地址。
+    # 写在 stale 清理之后本轮不会被删；若该 slug 重新回到私藏则让位给真实详情页。
+    entry_titles = {e["slug"]: e["title"] for e in entries}
+    site_slugs = {s["slug"] for s in sites}
+    for slug in MOVED_TO_ENTRIES:
+        if slug in site_slugs:
+            continue
+        target = f"{SITE_URL}/p/{quote(slug, safe='')}.html"
+        (PUBLIC / "w" / f"{slug}.html").write_text(
+            build_redirect_stub(target, entry_titles.get(slug, slug)), encoding="utf-8")
 
     dist = {i: sum(1 for e in entries if e["score"] == i) for i in range(1, len(CRITERIA) + 1)}
     print("开源 %d 个 · 星级分布 %s · 非开源 %d 个" % (len(entries), dist, len(sites)))
