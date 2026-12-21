@@ -744,9 +744,9 @@ def build_404() -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>页面未找到 · {esc(SITE_TITLE)}</title>
 <style>
-body{{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#faf9f6;color:#26221d}}
+body{{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f4f6fa;color:#131a29}}
 main{{max-width:640px;margin:18vh auto;padding:0 20px;text-align:center;line-height:1.8}}
-a{{color:#7a1f1f}}
+a{{color:#4f46e5}}
 </style>
 </head>
 <body>
