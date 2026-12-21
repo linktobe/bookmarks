@@ -1,6 +1,6 @@
 ---
 title: 真理部办公室 3D
-url: https://minitrue-topaz.vercel.app/
+url: https://minitrue.cc/
 lang: 简体中文
 price: 免费
 scope: 1984 题材的审查员模拟小游戏
