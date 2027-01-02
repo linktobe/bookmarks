@@ -1,51 +1,38 @@
 ---
 title: NectarLink
-repo: thtbee/nectarlink
-license: GPL-3.0-or-later
+repo: offhive/nectarlink
+license: GPL-3.0
 language: Rust
-gh_stars: 6512
-pushed: 2026-11-24
-added: 2026-11-25
-met: 开箱即用, 维护活跃, 文档充分, 版本规范
-why_runs: 桌面安装包与安卓 APK 都在 Releases，扫码配对后即可用
-why_alive: 最近一次提交于 2026-11-24
-why_docs: docs/guide 覆盖配对、各功能开关、排障与安全模型
-why_release: 当前稳定版 v0.1.5，遵循语义化版本，另有 nightly 预发布
-why_demo: 未通过：spikes 下为验证性实验代码，不计为示例
-one_liner: 把通知、剪贴板、传文件、投屏与手机应用窗口并成一个应用，本地直连、无账号。
-tags: 安卓, 跨设备, 投屏
+gh_stars: 11718
+pushed: 2027-01-02
+added: 2027-01-02
+met: 开箱即用, 维护活跃, 文档充分, 版本规范, 有示例
+why_runs: 两端均为开箱安装包（Windows/Linux/macOS 预览 + Android APK），装好配对即可互通，无需账号
+why_alive: 最近一次提交于 2027-01-02
+why_docs: README 与 docs/ 提供入门指南、Linux 一键安装脚本、各发行包与 Flatpak 方式说明，另有简体中文文档
+why_release: 当前版本 v0.1.8，有正式 Release 且版本号遵循语义化版本
+why_demo: 仓库含桌面端截图与 core/desktop 分层工程可直接构建，官网可直接看界面效果
+one_liner: 让安卓手机与电脑真正连成一体：通知、消息、来电、剪贴板、文件、照片与投屏互通，本地优先加密无账号。
+tags: 跨平台, 协同, 安卓, 桌面应用
 ---
 ## 解决的问题
 
-安卓手机与电脑之间的连接，长期被切成三段：微软 Phone Link 管通知与短信，KDE Connect 管剪贴板，LocalSend 管传文件。三套程序、三次配对、三种脾气。
-
-NectarLink 把这三件事并成一个应用，两端各装一个。通知可在电脑上回复并执行动作，验证码有单独的复制按钮；短信、彩信与 RCS、WhatsApp、Telegram、Signal 的会话收进同一个收件箱；来电可在电脑上接听、挂断、回拨。
-
-传输侧给到双向文件与文件夹（断线续传、资源管理器右键发送、手机存储挂成盘符）、同步文件夹（单向或双向，两边都改过时保留副本）、相册浏览与按年月备份。它同时兼容 LocalSend 协议，对方没装 NectarLink 也能收发。
-
-反方向同样成立：手机当电脑的触控板、空鼠、键盘、语音输入与演示遥控，当摄像头、麦克风与音箱，另有一个类似 Stream Deck 的按钮面板控制电脑的媒体与快捷键。
-
-连接是 QUIC 加 TLS 1.3，配对时交换设备密钥，此后每条连接双向认证。没有账号也没有云，流量不出局域网；要跨网自行挂 Tailscale。设备密钥交由 Windows DPAPI、macOS 钥匙串与安卓 Keystore 保管。
+作者原本要同时开着 Phone Link 管通知与消息、KDE Connect 管剪贴板、LocalSend 传文件，三套工具各管一摊，体验割裂。NectarLink 把这些收成一套：通知、短信与消息、来电、共享剪贴板、文件与照片互传、屏幕镜像与手机应用窗口化，全在安卓与电脑两端各一个应用内完成。本地优先、端到端加密、无需注册账号、不上云；桌面端支持 Windows 10（2004+）/11、Linux，macOS 仍为预览版。应用从项目自有下载源或 GitHub Releases 自更新，并校验 SHA-256。
 
 ## 评分依据
 
-- **开箱即用**：桌面安装包与安卓 APK 都在 Releases，扫码配对后即可用。
-- **维护活跃**：最近一次提交于 2026-11-24。
-- **文档充分**：docs/guide 覆盖配对、各功能开关、排障与安全模型。
-- **版本规范**：当前稳定版 v0.1.5，遵循语义化版本，另有 nightly 预发布。
-- **有示例**：未通过。spikes 下为验证性实验代码，不计为示例。
+- **开箱即用**：两端均为开箱安装包（Windows/Linux/macOS 预览 + Android APK），装好配对即可互通，无需账号。
+- **维护活跃**：最近一次提交于 2027-01-02。
+- **文档充分**：README 与 docs/ 提供入门指南、Linux 一键安装脚本、各发行包与 Flatpak 方式说明，另有简体中文文档。
+- **版本规范**：当前版本 v0.1.8，有正式 Release 且版本号遵循语义化版本。
+- **有示例**：仓库含桌面端截图与 core/desktop 分层工程可直接构建，官网可直接看界面效果。
 
 ## 注意事项
 
-Windows 安装包尚未签名，首次运行会被 SmartScreen 拦下；安卓 APK 在部分国家会被 Play Protect 拦住且不给「仍要安装」按钮，需临时关闭扫描或改用 adb 安装。
-
-少数特权功能——手机应用独立窗口、真实触控输入、后台剪贴板同步——要一次性开启无线调试，不需要 root。Linux 上设备密钥目前只靠文件权限保护。
-
-联网行为仅限更新检查、匿名日计数（可关）、你主动提交的问题报告，以及可选的移动数据中继。
-
-许可分层：应用 GPL-3.0-or-later，核心库 MPL-2.0。
+仅安卓手机一侧（Android 8.0+），iOS 不在支持范围；macOS 版仍是预览且尚未经 Apple 签名，首次打开需按文档处理。自更新源为项目自有域名 downloads.nectarlink.org 或 GitHub Releases，安装前请从官方渠道核对。许可为分层混合：应用层 GPL-3.0、核心层 MPL-2.0，再分发与二次开发前请看 LICENSES/LICENSING.md。Linux 一键脚本会顺带配置防火墙与外设权限（手机当摄像头/键鼠），介意系统改动时可改用发行包手动安装。
 
 ## 不适用场景
 
-- 手机与电脑不在同一网络，又不接受 Tailscale 之类组网方案。
-- 需要 iPhone 与 Windows 互连。
+- iPhone 用户（仅支持 Android）。
+- 需要官方云同步、跨账号家庭共享的场景（本项目无账号、本地直连）。
+- macOS 上要求签名应用、开箱即装的场景（预览版未签名）。
